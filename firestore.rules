@@ -1,0 +1,365 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Helper Primitives
+    // ------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 160 && id.matches('^[^\\s@/]+@[^\\s@/]+\\.[^\\s@/]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'bharathkb1318@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())));
+    }
+
+    function isValidTimeStr(val) {
+      return val is string && val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidHall(data) {
+      return data.keys().hasAll([
+          'name', 'tagline', 'description', 'location', 'address',
+          'capacity', 'areaSqFt', 'parkingSpaces', 'hourlyRate', 'fullDayRate',
+          'openTime', 'closeTime', 'facilities', 'status', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'tagline', 'description', 'location', 'address',
+          'capacity', 'areaSqFt', 'parkingSpaces', 'hourlyRate', 'perGuestRate', 'fullDayRate',
+          'openTime', 'closeTime', 'facilities', 'status', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.tagline is string && data.tagline.size() <= 200
+        && data.description is string && data.description.size() <= 1500
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 160
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 240
+        && data.capacity is int && data.capacity >= 10 && data.capacity <= 10000
+        && data.areaSqFt is int && data.areaSqFt >= 100 && data.areaSqFt <= 500000
+        && data.parkingSpaces is int && data.parkingSpaces >= 0 && data.parkingSpaces <= 10000
+        && (data.hourlyRate is int || data.hourlyRate is float) && data.hourlyRate > 0 && data.hourlyRate <= 10000000
+        && (!('perGuestRate' in data) || ((data.perGuestRate is int || data.perGuestRate is float) && data.perGuestRate >= 0 && data.perGuestRate <= 100000))
+        && (data.fullDayRate is int || data.fullDayRate is float) && data.fullDayRate > 0 && data.fullDayRate <= 50000000
+        && isValidTimeStr(data.openTime)
+        && isValidTimeStr(data.closeTime)
+        && data.facilities is list && data.facilities.size() <= 40
+        && (data.facilities.size() == 0 || data.facilities[0] is string)
+        && data.status in ['open', 'maintenance']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHallPhoto(data, hallId) {
+      return data.keys().hasAll([
+          'hallId', 'dataUrl', 'fileName', 'mimeType', 'sizeBytes',
+          'width', 'height', 'caption', 'isCover', 'sortOrder', 'uploadedAt'
+        ])
+        && data.keys().hasOnly([
+          'hallId', 'dataUrl', 'fileName', 'mimeType', 'sizeBytes',
+          'width', 'height', 'caption', 'isCover', 'sortOrder', 'uploadedAt'
+        ])
+        && data.hallId is string && data.hallId == hallId && isValidId(data.hallId)
+        && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 850000
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 15728640
+        && data.width is int && data.width > 0 && data.width <= 10000
+        && data.height is int && data.height > 0 && data.height <= 10000
+        && data.caption is string && data.caption.size() <= 160
+        && data.isCover is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'ownerId', 'hallId', 'hallName', 'customerName', 'phone', 'email',
+          'eventType', 'date', 'startTime', 'endTime', 'guests',
+          'durationHours', 'estimatedTotal', 'pricingType', 'notes',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'hallId', 'hallName', 'customerName', 'phone', 'email',
+          'eventType', 'date', 'startTime', 'endTime', 'guests',
+          'durationHours', 'estimatedTotal', 'hourlySubtotal', 'guestSubtotal',
+          'hourlyRateSnapshot', 'perGuestRateSnapshot', 'pricingType', 'notes',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.hallId)
+        && data.hallName is string && data.hallName.size() >= 2 && data.hallName.size() <= 100
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.eventType in [
+          'Wedding', 'Reception', 'Birthday Party', 'Corporate Meeting',
+          'Cultural Function', 'Workshop', 'Anniversary', 'Other'
+        ]
+        && isValidDateStr(data.date)
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.guests is int && data.guests >= 10 && data.guests <= 10000
+        && (data.durationHours is int || data.durationHours is float) && data.durationHours > 0 && data.durationHours <= 24
+        && (data.estimatedTotal is int || data.estimatedTotal is float) && data.estimatedTotal > 0 && data.estimatedTotal <= 50000000
+        && (!('hourlySubtotal' in data) || ((data.hourlySubtotal is int || data.hourlySubtotal is float) && data.hourlySubtotal >= 0 && data.hourlySubtotal <= 50000000))
+        && (!('guestSubtotal' in data) || ((data.guestSubtotal is int || data.guestSubtotal is float) && data.guestSubtotal >= 0 && data.guestSubtotal <= 50000000))
+        && (!('hourlyRateSnapshot' in data) || ((data.hourlyRateSnapshot is int || data.hourlyRateSnapshot is float) && data.hourlyRateSnapshot >= 0 && data.hourlyRateSnapshot <= 10000000))
+        && (!('perGuestRateSnapshot' in data) || ((data.perGuestRateSnapshot is int || data.perGuestRateSnapshot is float) && data.perGuestRateSnapshot >= 0 && data.perGuestRateSnapshot <= 100000))
+        && data.pricingType in ['hourly', 'full-day']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.status in ['pending', 'approved', 'rejected', 'cancelled']
+        && data.adminNote is string && data.adminNote.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAvailabilitySlot(data, bookingId) {
+      return data.keys().hasAll([
+          'bookingId', 'ownerId', 'hallId', 'date', 'startTime', 'endTime', 'status'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'ownerId', 'hallId', 'date', 'startTime', 'endTime', 'status'
+        ])
+        && data.bookingId is string && data.bookingId == bookingId && isValidId(data.bookingId)
+        && isValidId(data.ownerId)
+        && isValidId(data.hallId)
+        && isValidDateStr(data.date)
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.status in ['pending', 'approved'];
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedAt'])
+        && data.keys().hasOnly(['email', 'grantedAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidAdminEmailRecord(data, emailId) {
+      return data.keys().hasAll(['email', 'addedBy', 'addedAt'])
+        && data.keys().hasOnly(['email', 'addedBy', 'addedAt'])
+        && data.email is string && data.email == emailId && isValidEmailId(data.email)
+        && data.addedBy is string && data.addedBy.size() >= 5 && data.addedBy.size() <= 160
+        && data.addedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // /halls/{hallId} — Public Read, Admin-Only Write
+    // ------------------------------------------------------------------
+    match /halls/{hallId} {
+      allow get: if isValidId(hallId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(hallId)
+        && isValidHall(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(hallId)
+        && isValidHall(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'description', 'location', 'address',
+          'capacity', 'areaSqFt', 'parkingSpaces', 'hourlyRate', 'perGuestRate', 'fullDayRate',
+          'openTime', 'closeTime', 'facilities', 'status', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isAdmin() && isValidId(hallId);
+
+      // ----------------------------------------------------------------
+      // /halls/{hallId}/photos/{photoId} — Public Read, Admin-Only Write
+      // ----------------------------------------------------------------
+      match /photos/{photoId} {
+        allow get: if isValidId(hallId) && isValidId(photoId);
+        allow list: if true;
+        allow create: if isVerifiedUser()
+          && isValidId(hallId)
+          && isValidId(photoId)
+          && isValidHallPhoto(incoming(), hallId)
+          && incoming().uploadedAt == request.time
+          && isAdmin()
+          && exists(/databases/$(database)/documents/halls/$(hallId));
+        allow update: if isVerifiedUser()
+          && isValidId(hallId)
+          && isValidId(photoId)
+          && isValidHallPhoto(incoming(), hallId)
+          && incoming().hallId == existing().hallId
+          && incoming().uploadedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dataUrl', 'fileName', 'mimeType', 'sizeBytes',
+            'width', 'height', 'caption', 'isCover', 'sortOrder', 'uploadedAt'
+          ])
+          && isAdmin();
+        allow delete: if isAdmin() && isValidId(hallId) && isValidId(photoId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /bookings/{bookingId} — PII Isolated (Owner or Admin Only)
+    // ------------------------------------------------------------------
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/halls/$(incoming().hallId))
+        && existsAfter(/databases/$(database)/documents/availability/$(bookingId))
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.hallId == incoming().hallId
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.date == incoming().date
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.startTime == incoming().startTime
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.endTime == incoming().endTime
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/availability/$(bookingId)).data.status == 'pending';
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().hallId == existing().hallId
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Admin reviewing/updating booking status & remark
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
+          )
+          // Action 2: Owner cancelling their own pending booking atomically
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().adminNote == existing().adminNote
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && !existsAfter(/databases/$(database)/documents/availability/$(bookingId))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /availability/{bookingId} — Public Non-PII Schedule Slots
+    // ------------------------------------------------------------------
+    match /availability/{bookingId} {
+      allow get: if isValidId(bookingId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidAvailabilitySlot(incoming(), bookingId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && existsAfter(/databases/$(database)/documents/bookings/$(bookingId))
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.hallId == incoming().hallId
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.date == incoming().date
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.startTime == incoming().startTime
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.endTime == incoming().endTime;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidAvailabilitySlot(incoming(), bookingId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().bookingId == existing().bookingId
+        && incoming().hallId == existing().hallId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(bookingId)
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'pending'
+            && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.status == 'cancelled'
+          )
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{adminUid} — RBAC Registry
+    // ------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (adminUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(adminUid)
+        && isValidAdminRecord(incoming())
+        && incoming().grantedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(adminUid)
+        && isValidAdminRecord(incoming())
+        && incoming().grantedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'grantedAt'])
+        && isAdmin();
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // ------------------------------------------------------------------
+    // /adminEmails/{emailId} — Multi-Admin Email Allowlist
+    // ------------------------------------------------------------------
+    match /adminEmails/{emailId} {
+      allow get: if isVerifiedUser()
+        && isValidEmailId(emailId)
+        && (emailId == request.auth.token.email.lower() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidEmailId(emailId)
+        && isValidAdminEmailRecord(incoming(), emailId)
+        && incoming().addedBy == request.auth.token.email.lower()
+        && incoming().addedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidEmailId(emailId)
+        && isValidAdminEmailRecord(incoming(), emailId)
+        && incoming().addedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['addedBy', 'addedAt'])
+        && isAdmin();
+      allow delete: if isAdmin()
+        && isValidEmailId(emailId)
+        && emailId != 'bharathkb1318@gmail.com';
+    }
+  }
+}

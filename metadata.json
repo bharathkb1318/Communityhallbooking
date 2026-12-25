@@ -1,0 +1,6 @@
+{
+  "name": "Pavilion Halls",
+  "description": "Community Hall Booking Management System for checking availability, submitting event reservations, and managing halls, bookings, and photo galleries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
